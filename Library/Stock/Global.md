@@ -117,7 +117,8 @@ view.define {
   name = "stock.global",
   title = "全球市场",
   command = "Stock: 全球市场",
-  dock = "modal",
+  dock = "rhs",
+  supportedDocks = { "rhs", "lhs", "bhs", "modal" },
   widget = widget.new {
     display = "block",
     refreshOn = { "stock:data" },

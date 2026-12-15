@@ -2035,9 +2035,15 @@ html[data-sb-scheme="dark"] .stock-down { color: #4ec97a; }
 .stock-switcher {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  gap: 0.2rem;
   padding-bottom: 0.25rem;
   border-bottom: 1px solid var(--ui-border-color, #e5e5e5);
+}
+
+.stock-switcher button {
+  font-size: 0.78em;
+  padding: 0.05rem 0.45rem;
+  min-height: 1.5em;
 }
 
 .stock-section {

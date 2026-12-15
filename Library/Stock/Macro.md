@@ -58,7 +58,8 @@ view.define {
   name = "stock.macro",
   title = "宏观速览",
   command = "Stock: 宏观速览",
-  dock = "modal",
+  dock = "rhs",
+  supportedDocks = { "rhs", "lhs", "bhs", "modal" },
   widget = widget.new {
     display = "block",
     refreshOn = { "stock:data" },

@@ -127,7 +127,8 @@ view.define {
   name = "stock.boards",
   title = "板块行情",
   command = "Stock: 板块行情",
-  dock = "modal",
+  dock = "rhs",
+  supportedDocks = { "rhs", "lhs", "bhs", "modal" },
   widget = widget.new {
     display = "block",
     refreshOn = { "stock:data" },
@@ -170,7 +171,8 @@ end
 view.define {
   name = "stock.boardcons",
   title = "板块成分股",
-  dock = "modal",
+  dock = "rhs",
+  supportedDocks = { "rhs", "lhs", "bhs", "modal" },
   widget = widget.new {
     display = "block",
     refreshOn = { "stock:data" },

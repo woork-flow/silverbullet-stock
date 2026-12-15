@@ -89,7 +89,8 @@ view.define {
   name = "stock.news",
   title = "快讯",
   command = "Stock: 快讯",
-  dock = "modal",
+  dock = "rhs",
+  supportedDocks = { "rhs", "lhs", "bhs", "modal" },
   widget = widget.new {
     display = "block",
     refreshOn = { "stock:data" },
@@ -147,7 +148,8 @@ view.define {
   name = "stock.calendar",
   title = "财经日历",
   command = "Stock: 财经日历",
-  dock = "modal",
+  dock = "rhs",
+  supportedDocks = { "rhs", "lhs", "bhs", "modal" },
   widget = widget.new {
     display = "block",
     refreshOn = { "stock:data" },

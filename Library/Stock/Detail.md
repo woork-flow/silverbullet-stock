@@ -285,7 +285,8 @@ end
 view.define {
   name = "stock.detail",
   title = "个股详情",
-  dock = "modal",
+  dock = "rhs",
+  supportedDocks = { "rhs", "lhs", "bhs", "modal" },
   widget = widget.new {
     display = "block",
     refreshOn = { "stock:data" },

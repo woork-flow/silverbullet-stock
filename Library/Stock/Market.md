@@ -93,7 +93,8 @@ view.define {
   name = "stock.limitup",
   title = "涨停池",
   command = "Stock: 涨停池",
-  dock = "modal",
+  dock = "rhs",
+  supportedDocks = { "rhs", "lhs", "bhs", "modal" },
   widget = widget.new {
     display = "block",
     refreshOn = { "stock:data" },
@@ -158,7 +159,8 @@ view.define {
   name = "stock.hotrank",
   title = "人气榜",
   command = "Stock: 人气榜",
-  dock = "modal",
+  dock = "rhs",
+  supportedDocks = { "rhs", "lhs", "bhs", "modal" },
   widget = widget.new {
     display = "block",
     refreshOn = { "stock:data" },
@@ -225,7 +227,8 @@ view.define {
   name = "stock.lhb",
   title = "龙虎榜",
   command = "Stock: 龙虎榜",
-  dock = "modal",
+  dock = "rhs",
+  supportedDocks = { "rhs", "lhs", "bhs", "modal" },
   widget = widget.new {
     display = "block",
     refreshOn = { "stock:data" },
