@@ -280,11 +280,47 @@ function stock.symbols()
   local list = parseWatchlist(text)
   if #list > 0 then return list end
   if type(text) ~= "string" or text == "" then
-    -- 兼容旧版本：从本机 clientStore 迁移一次
+    -- 页面还不存在时，先沿用本机 clientStore 里的旧数据
     local legacy = clientStore.get("stock.symbols")
     if type(legacy) == "table" then return legacy end
   end
   return list
+end
+
+--- 把 clientStore 里的旧自选合并进 Stock/Watchlist，成功后删除旧 key
+function stock.migrateLegacyWatchlist()
+  local legacy = clientStore.get("stock.symbols")
+  if type(legacy) ~= "table" or #legacy == 0 then
+    editor.flashNotification("没有需要迁移的旧自选（clientStore 里是空的）")
+    return
+  end
+
+  local current = parseWatchlist(space.readPage(WATCHLIST_PAGE))
+  local before = #current
+  local seen = {}
+  for _, code in ipairs(current) do
+    seen[tostring(code):lower()] = true
+  end
+  for _, code in ipairs(legacy) do
+    local key = tostring(code):lower()
+    if key ~= "" and not seen[key] then
+      seen[key] = true
+      current[#current + 1] = tostring(code)
+    end
+  end
+
+  local ok, err = pcall(function() writeWatchlist(current) end)
+  if not ok then
+    editor.flashNotification("写入 Stock/Watchlist 失败：" .. tostring(err), "error")
+    return
+  end
+
+  pcall(function() clientStore.delete("stock.symbols") end)
+  event.dispatch("stock:refreshed", {})
+  editor.flashNotification(string.format(
+    "已迁移：页面原有 %d 只，新增 %d 只，共 %d 只",
+    before, #current - before, #current
+  ))
 end
 
 function stock.setSymbols(list)
@@ -2361,6 +2397,14 @@ command.define {
     table.insert(list, code)
     stock.setSymbols(list)
     editor.flashNotification("已添加 " .. code .. "，运行 Stock: 刷新自选行情 获取数据")
+  end,
+}
+
+command.define {
+  name = "Stock: 迁移旧自选到页面",
+  icon = "move",
+  run = function()
+    stock.migrateLegacyWatchlist()
   end,
 }
 
