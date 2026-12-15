@@ -22,7 +22,7 @@ requires:
 - 其它面板：**Stock: 板块行情**、**Stock: 涨停池**、**Stock: 人气榜**、**Stock: 龙虎榜**、**Stock: 快讯**、**Stock: 财经日历**、**Stock: 宏观速览**、**Stock: 全球市场**
 - 个股详情：自选表格行尾 ⋯ → **详情**（K 线、资金流向、新闻、估值与财务）
 
-行情只在手动刷新时请求，没有定时任务；自选存在 `Stock/Watchlist` 页面上，持仓与行情快照只存在本机。
+行情只在手动刷新时请求，没有定时任务；自选与持仓都存在 `Stock/Watchlist` 页面上，行情快照只存在本机。
 
 这个库由多个页面组成：主页面注册命令，`Stock/` 下的页面各负责一组面板，安装时由 `requires` 一并装好。
 
@@ -231,30 +231,10 @@ end
 
 -- ---------------------------------------------------------------- 本地持久化
 
---- 自选列表放在空间里的页面上，方便手改，也方便外部工具/agent 直接改文件
-local WATCHLIST_PAGE = "Stock/Watchlist"
-local WATCHLIST_FENCE = "```stock-codes"
-
-local function parseWatchlist(text)
-  local list = {}
-  if type(text) ~= "string" then return list end
-  local body = text:match("```stock%-codes[^\n]*\n(.-)```")
-  if not body then return list end
-  for line in body:gmatch("[^\n]+") do
-    local code = line:gsub("^%s+", ""):gsub("%s+$", "")
-    if code ~= "" and code:sub(1, 2) ~= "--" then
-      list[#list + 1] = code
-    end
-  end
-  return list
-end
-
-local function renderWatchlistBlock(list)
-  local lines = { WATCHLIST_FENCE }
-  for _, code in ipairs(list) do lines[#lines + 1] = code end
-  lines[#lines + 1] = "```"
-  return table.concat(lines, "\n")
-end
+--- 自选与持仓放在页面 Stock/Watchlist 上，方便手改，也方便外部工具/agent 直接改文件
+local DATA_PAGE = "Stock/Watchlist"
+local CODES_FENCE = "```stock-codes"
+local POSITIONS_FENCE = "```stock-positions"
 
 --- 读页面：不存在时 SB 会抛 "Not found"，这里统一兜成 nil
 local function readPageText(name)
@@ -263,27 +243,109 @@ local function readPageText(name)
   return nil
 end
 
-local function writeWatchlist(list)
-  local text = readPageText(WATCHLIST_PAGE) or ""
-  local block = renderWatchlistBlock(list)
-  local startAt = text:find("```stock%-codes")
+--- 取出某个代码块的内容（按行首围栏匹配，避免误伤行内反引号）
+local function blockBody(text, lang)
+  if type(text) ~= "string" then return nil end
+  local open = "```" .. lang
+  local startAt = text:find(open, 1, true)
+  if not startAt then return nil end
+  local bodyAt = text:find("\n", startAt + #open, true)
+  if not bodyAt then return nil end
+  local endAt = text:find("```", bodyAt, true)
+  if not endAt then return nil end
+  return text:sub(bodyAt + 1, endAt - 1)
+end
+
+--- 写入/替换页面里的某个代码块，页面不存在时创建，其它内容保留
+local function upsertBlock(lang, block)
+  local text = readPageText(DATA_PAGE)
+  if type(text) ~= "string" then
+    text = "# 自选与持仓\n\n插件只改下面两个代码块，其它内容可以随便写。\n"
+  end
+  local open = "```" .. lang
+  local startAt = text:find(open, 1, true)
   if startAt then
-    local endAt = text:find("```", startAt + #WATCHLIST_FENCE)
+    local endAt = text:find("```", startAt + #open, true)
     if endAt then
       text = text:sub(1, startAt - 1) .. block .. text:sub(endAt + 3)
     else
-      text = text .. "\n" .. block .. "\n"
+      if text:sub(-1) ~= "\n" then text = text .. "\n" end
+      text = text .. block .. "\n"
     end
   else
     if text ~= "" and text:sub(-1) ~= "\n" then text = text .. "\n" end
-    text = text .. "\n# 自选列表\n\n每行一个代码，插件只改下面这个块。\n\n" .. block .. "\n"
+    text = text .. "\n" .. block .. "\n"
   end
-  space.writePage(WATCHLIST_PAGE, text)
+  space.writePage(DATA_PAGE, text)
+end
+
+local function codeLines(body)
+  local list = {}
+  for line in (body or ""):gmatch("[^\n]+") do
+    local code = line:gsub("^%s+", ""):gsub("%s+$", "")
+    if code ~= "" and code:sub(1, 2) ~= "--" then
+      list[#list + 1] = code
+    end
+  end
+  return list
+end
+
+local function parseCodes(text)
+  return codeLines(blockBody(text, "stock-codes"))
+end
+
+local function renderCodes(list)
+  local lines = { CODES_FENCE }
+  for _, code in ipairs(list) do
+    lines[#lines + 1] = tostring(code)
+  end
+  lines[#lines + 1] = "```"
+  return table.concat(lines, "\n")
+end
+
+local function numText(value)
+  if value % 1 == 0 then return string.format("%.0f", value) end
+  local text = string.format("%.4f", value)
+  return (text:gsub("0+$", ""):gsub("%.$", ""))
+end
+
+local function parsePositions(text)
+  local map = {}
+  for _, line in ipairs(codeLines(blockBody(text, "stock-positions"))) do
+    local code, shares, cost = line:match("^(%S+)%s+(%S+)%s+(%S+)")
+    local s = tonumber(shares or "")
+    local c = tonumber(cost or "")
+    if code and s and c and s > 0 and c > 0 then
+      map[code] = { shares = s, cost = c }
+    end
+  end
+  return map
+end
+
+local function renderPositions(map)
+  local codes = {}
+  for code in pairs(map) do
+    codes[#codes + 1] = code
+  end
+  table.sort(codes)
+  local lines = { POSITIONS_FENCE }
+  for _, code in ipairs(codes) do
+    local pos = map[code]
+    lines[#lines + 1] = code .. " " .. numText(pos.shares) .. " " .. numText(pos.cost)
+  end
+  lines[#lines + 1] = "```"
+  return table.concat(lines, "\n")
+end
+
+local function countKeys(map)
+  local n = 0
+  for _ in pairs(map) do n = n + 1 end
+  return n
 end
 
 function stock.symbols()
-  local text = readPageText(WATCHLIST_PAGE)
-  local list = parseWatchlist(text)
+  local text = readPageText(DATA_PAGE)
+  local list = parseCodes(text)
   if #list > 0 then return list end
   if type(text) ~= "string" or text == "" then
     -- 页面还不存在时，先沿用本机 clientStore 里的旧数据
@@ -293,45 +355,70 @@ function stock.symbols()
   return list
 end
 
---- 把 clientStore 里的旧自选合并进 Stock/Watchlist，成功后删除旧 key
-function stock.migrateLegacyWatchlist()
-  local legacy = clientStore.get("stock.symbols")
-  if type(legacy) ~= "table" or #legacy == 0 then
-    editor.flashNotification("没有需要迁移的旧自选（clientStore 里是空的）")
-    return
-  end
-
-  local current = parseWatchlist(readPageText(WATCHLIST_PAGE))
-  local before = #current
-  local seen = {}
-  for _, code in ipairs(current) do
-    seen[tostring(code):lower()] = true
-  end
-  for _, code in ipairs(legacy) do
-    local key = tostring(code):lower()
-    if key ~= "" and not seen[key] then
-      seen[key] = true
-      current[#current + 1] = tostring(code)
-    end
-  end
-
-  local ok, err = pcall(function() writeWatchlist(current) end)
-  if not ok then
-    editor.flashNotification("写入 Stock/Watchlist 失败：" .. tostring(err), "error")
-    return
-  end
-
-  pcall(function() clientStore.delete("stock.symbols") end)
+function stock.setSymbols(list)
+  pcall(function() upsertBlock("stock-codes", renderCodes(list)) end)
   event.dispatch("stock:refreshed", {})
-  editor.flashNotification(string.format(
-    "已迁移：页面原有 %d 只，新增 %d 只，共 %d 只",
-    before, #current - before, #current
-  ))
 end
 
-function stock.setSymbols(list)
-  pcall(function() writeWatchlist(list) end)
+--- 把 clientStore 里的旧自选与持仓合并进 Stock/Watchlist，成功后删除旧 key
+function stock.migrateLegacyData()
+  local legacyCodes = clientStore.get("stock.symbols")
+  local legacyPos = clientStore.get("stock.positions")
+  local hasCodes = type(legacyCodes) == "table" and #legacyCodes > 0
+  local hasPos = type(legacyPos) == "table" and countKeys(legacyPos) > 0
+
+  if not hasCodes and not hasPos then
+    editor.flashNotification("没有需要迁移的旧数据（clientStore 里是空的）")
+    return
+  end
+
+  local addedCodes = 0
+  if hasCodes then
+    local current = parseCodes(readPageText(DATA_PAGE))
+    local seen = {}
+    for _, code in ipairs(current) do
+      seen[tostring(code):lower()] = true
+    end
+    for _, code in ipairs(legacyCodes) do
+      local key = tostring(code):lower()
+      if key ~= "" and not seen[key] then
+        seen[key] = true
+        current[#current + 1] = tostring(code)
+        addedCodes = addedCodes + 1
+      end
+    end
+    local ok, err = pcall(function() upsertBlock("stock-codes", renderCodes(current)) end)
+    if not ok then
+      editor.flashNotification("写入自选失败：" .. tostring(err), "error")
+      return
+    end
+    pcall(function() clientStore.delete("stock.symbols") end)
+  end
+
+  local addedPos = 0
+  if hasPos then
+    local current = parsePositions(readPageText(DATA_PAGE))
+    for code, pos in pairs(legacyPos) do
+      local s = tonumber(pos.shares)
+      local c = tonumber(pos.cost)
+      if current[code] == nil and s and c and s > 0 and c > 0 then
+        current[code] = { shares = s, cost = c }
+        addedPos = addedPos + 1
+      end
+    end
+    local ok, err = pcall(function() upsertBlock("stock-positions", renderPositions(current)) end)
+    if not ok then
+      editor.flashNotification("写入持仓失败：" .. tostring(err), "error")
+      return
+    end
+    pcall(function() clientStore.delete("stock.positions") end)
+  end
+
   event.dispatch("stock:refreshed", {})
+  editor.flashNotification(string.format(
+    "已迁移：自选新增 %d 只，持仓新增 %d 条",
+    addedCodes, addedPos
+  ))
 end
 
 --- 添加自选；已存在返回 false
@@ -349,22 +436,27 @@ end
 
 --- code → { shares = number, cost = number }
 function stock.positions()
-  local v = clientStore.get("stock.positions")
-  if type(v) ~= "table" then return {} end
-  return v
+  local text = readPageText(DATA_PAGE)
+  local map = parsePositions(text)
+  if countKeys(map) > 0 then return map end
+  if type(text) ~= "string" or text == "" then
+    local legacy = clientStore.get("stock.positions")
+    if type(legacy) == "table" then return legacy end
+  end
+  return map
 end
 
 function stock.setPosition(code, shares, cost)
   local map = stock.positions()
   map[code] = { shares = shares, cost = cost }
-  clientStore.set("stock.positions", map)
+  pcall(function() upsertBlock("stock-positions", renderPositions(map)) end)
   event.dispatch("stock:refreshed", {})
 end
 
 function stock.removePosition(code)
   local map = stock.positions()
   map[code] = nil
-  clientStore.set("stock.positions", map)
+  pcall(function() upsertBlock("stock-positions", renderPositions(map)) end)
   event.dispatch("stock:refreshed", {})
 end
 
@@ -2407,10 +2499,10 @@ command.define {
 }
 
 command.define {
-  name = "Stock: 迁移旧自选到页面",
+  name = "Stock: 迁移旧数据到页面",
   icon = "move",
   run = function()
-    stock.migrateLegacyWatchlist()
+    stock.migrateLegacyData()
   end,
 }
 
