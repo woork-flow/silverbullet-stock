@@ -96,7 +96,7 @@ view.define {
         #cards > 0 and dom.div { class = "stock-card-grid stock-card-grid-wide", cards }
           or stock.ui.empty("还没有加载宏观数据"),
       }
-      return widget.html(dom.div({ class = "stock-panel" }, parts))
+      return widget.html(dom.div({ class = "stock-panel", parts }))
     end,
   },
 }

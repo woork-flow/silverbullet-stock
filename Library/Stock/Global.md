@@ -137,7 +137,7 @@ view.define {
         section("global:metal", "上海黄金交易所", nil, stock.loadMetals,
           function(rows) return metalsGrid(rows) end),
       }
-      return widget.html(dom.div({ class = "stock-panel" }, parts))
+      return widget.html(dom.div({ class = "stock-panel", parts }))
     end,
   },
 }

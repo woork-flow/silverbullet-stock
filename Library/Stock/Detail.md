@@ -314,7 +314,7 @@ view.define {
           buttons = { loadButton("加载 / 刷新", loadFinancial) },
         }) or nil,
       }
-      return widget.html(dom.div({ class = "stock-panel stock-detail-panel" }, parts))
+      return widget.html(dom.div({ class = "stock-panel stock-detail-panel", parts }))
     end,
   },
 }

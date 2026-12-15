@@ -117,7 +117,7 @@ view.define {
         entry.error and dom.div { class = "stock-failure", entry.error } or nil,
         data and limitTable(data) or stock.ui.empty("还没有加载涨停池"),
       }
-      return widget.html(dom.div({ class = "stock-panel" }, parts))
+      return widget.html(dom.div({ class = "stock-panel", parts }))
     end,
   },
 }
@@ -171,7 +171,7 @@ view.define {
         entry.error and dom.div { class = "stock-failure", entry.error } or nil,
         rows and hotTable(rows) or stock.ui.empty("还没有加载人气榜"),
       }
-      return widget.html(dom.div({ class = "stock-panel" }, parts))
+      return widget.html(dom.div({ class = "stock-panel", parts }))
     end,
   },
 }
@@ -239,7 +239,7 @@ view.define {
         entry.error and dom.div { class = "stock-failure", entry.error } or nil,
         rows and lhbTable(rows) or stock.ui.empty("还没有加载龙虎榜"),
       }
-      return widget.html(dom.div({ class = "stock-panel" }, parts))
+      return widget.html(dom.div({ class = "stock-panel", parts }))
     end,
   },
 }
