@@ -82,7 +82,7 @@ local function newsBody()
       }),
     cctv.error and dom.div { class = "stock-failure", cctv.error } or nil,
   }
-  return widget.html(dom.div({ class = "stock-panel", parts }))
+  return widget.html(dom.div({ class = "stock-panel", stock.ui.compact(parts) }))
 end
 
 view.define {
@@ -176,7 +176,7 @@ view.define {
         entry.error and dom.div { class = "stock-failure", entry.error } or nil,
         rows and calendarTable(rows) or stock.ui.empty("还没有加载财经日历"),
       }
-      return widget.html(dom.div({ class = "stock-panel", parts }))
+      return widget.html(dom.div({ class = "stock-panel", stock.ui.compact(parts) }))
     end,
   },
 }

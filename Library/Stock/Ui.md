@@ -204,6 +204,23 @@ function stock.ui.card(opts)
   return head
 end
 
+--- 把带空洞的子节点列表压紧。
+--- dom 的 appendChild 用 ipairs 遍历子表，遇 nil 会截断后续节点，
+--- 所以面板根节点的 children 必须先过滤掉 nil/false。
+function stock.ui.compact(list)
+  local keys = {}
+  for key in pairs(list or {}) do
+    if type(key) == "number" then keys[#keys + 1] = key end
+  end
+  table.sort(keys)
+  local out = {}
+  for _, key in ipairs(keys) do
+    local value = list[key]
+    if value ~= nil and value ~= false then out[#out + 1] = value end
+  end
+  return out
+end
+
 --- 分节容器
 function stock.ui.section(title, body, opts)
   opts = opts or {}

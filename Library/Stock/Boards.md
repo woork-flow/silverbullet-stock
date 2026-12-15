@@ -120,7 +120,7 @@ local function boardsBody()
     entry.error and dom.div { class = "stock-failure", entry.error } or nil,
     rows and boardTable(rows, kind) or stock.ui.empty("还没有加载" .. kindLabel(kind) .. "板块"),
   }
-  return widget.html(dom.div({ class = "stock-panel", parts }))
+  return widget.html(dom.div({ class = "stock-panel", stock.ui.compact(parts) }))
 end
 
 view.define {
@@ -192,7 +192,7 @@ view.define {
         entry.error and dom.div { class = "stock-failure", entry.error } or nil,
         rows and consTable(rows) or stock.ui.empty("点刷新加载成分股"),
       }
-      return widget.html(dom.div({ class = "stock-panel", parts }))
+      return widget.html(dom.div({ class = "stock-panel", stock.ui.compact(parts) }))
     end,
   },
 }
