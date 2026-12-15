@@ -7,8 +7,7 @@ SilverBullet 的 A 股行情面板，数据来自你自部署的 [AKTools](https
 ## 文件
 
 ```
-Library/Stock.md            主库：配置 + 数据层 + 自选面板 + 样式
-Library/Stock/Ui.md         共享 UI（卡片、迷你图、K 线 SVG）
+Library/Stock.md            主库：配置 + 数据层 + 共享 UI + 自选面板 + 样式
 Library/Stock/Boards.md     板块行情 + 成分股
 Library/Stock/Market.md     涨停池 / 人气榜 / 龙虎榜
 Library/Stock/News.md       财联社快讯 / 新闻联播 / 财经日历
@@ -18,7 +17,7 @@ Library/Stock/Global.md     全球市场
 Stock.md                    可选入口页（只在手动复制时存在）
 ```
 
-SilverBullet 的 library 以页面为单位：主页面用 frontmatter 的 `requires` 引用其余 7 个页面，安装主库时会一并装好。
+SilverBullet 的 library 以页面为单位：主页面用 frontmatter 的 `requires` 引用其余 6 个页面，安装主库时会一并装好。共享 UI 固定放在主页面里，不再单独成页。
 
 ## 安装
 
@@ -36,7 +35,7 @@ https://github.com/woork-flow/silverbullet-stock/blob/main/Library/Stock.md
 
 安装后：
 
-- 8 个页面落到 `Library/Stock*`，脚本和样式全局生效
+- 7 个页面落到 `Library/Stock*`，脚本和样式全局生效
 - 命令 **Stock: 打开自选行情** 把面板挂到右栏，`stock.ui.switcher()` 里也有其它面板的入口
 - 更新：**Library: Update**（会覆盖本地修改）。`requires` 里的页面需要各自 Update 一次
 - 卸载：**Library: Remove**（按提示先卸主库，再卸子页面）
@@ -92,7 +91,7 @@ https://github.com/woork-flow/silverbullet-stock/blob/main/Library/Stock.md
 - **没有定时刷新**：页面关掉就不再运行。
 - **请求走 SilverBullet 服务端**：`net.proxyFetch` 由服务端转发，SB 服务器必须能访问 AKTools；好处是无需处理 CORS。
 - **刷新是串行的**：Space Lua 没有并行请求，全球市场（12 个指数 + 15 个期货 + 6 个黄金请求）和大盘宏观（13 个接口）第一次刷新会明显慢一些，通常几秒到十几秒。
-- **主页面 + 7 个子页面**：手动复制时要保持 `Library/Stock/` 目录结构，否则 `requires` 和面板都可能加载不到。
+- **主页面 + 6 个子页面**：手动复制时要保持 `Library/Stock/` 目录结构，否则 `requires` 和面板都可能加载不到。
 - **视图 API 仍是实验性**：`view.define` 在当前文档标为 `maturity/experimental`，升级 SilverBullet 后如有字段变化，改相应页面即可。
 
 ## 调试
