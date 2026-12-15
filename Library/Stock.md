@@ -256,9 +256,15 @@ local function renderWatchlistBlock(list)
   return table.concat(lines, "\n")
 end
 
+--- 读页面：不存在时 SB 会抛 "Not found"，这里统一兜成 nil
+local function readPageText(name)
+  local ok, text = pcall(function() return space.readPage(name) end)
+  if ok and type(text) == "string" then return text end
+  return nil
+end
+
 local function writeWatchlist(list)
-  local text = space.readPage(WATCHLIST_PAGE)
-  if type(text) ~= "string" then text = "" end
+  local text = readPageText(WATCHLIST_PAGE) or ""
   local block = renderWatchlistBlock(list)
   local startAt = text:find("```stock%-codes")
   if startAt then
@@ -276,7 +282,7 @@ local function writeWatchlist(list)
 end
 
 function stock.symbols()
-  local text = space.readPage(WATCHLIST_PAGE)
+  local text = readPageText(WATCHLIST_PAGE)
   local list = parseWatchlist(text)
   if #list > 0 then return list end
   if type(text) ~= "string" or text == "" then
@@ -295,7 +301,7 @@ function stock.migrateLegacyWatchlist()
     return
   end
 
-  local current = parseWatchlist(space.readPage(WATCHLIST_PAGE))
+  local current = parseWatchlist(readPageText(WATCHLIST_PAGE))
   local before = #current
   local seen = {}
   for _, code in ipairs(current) do
