@@ -2,37 +2,30 @@
 
 SilverBullet 的 A 股自选行情面板，数据来自你自部署的 [AKTools](https://aktools.akfamily.xyz/)。
 
-这个目录只属于本仓库的 `silverbullet` 分支。**不要合并回 `master`**：两个分支的产物、构建和发布方式完全不同，互不共享代码。
+独立仓库，与 Obsidian 插件（[obsidian-stock](https://github.com/woork-flow/obsidian-stock)）互不共享代码。
 
 ## 文件
 
 ```
-silverbullet/
-  Library/Stock.md    库本体：配置 + 数据层 + 视图 + 样式（单页）
-  Stock.md            可选入口页，只在「手动复制」方式下使用
-  README.md
+Library/Stock.md    库本体：配置 + 数据层 + 视图 + 样式（单页）
+Stock.md            可选入口页，只在「手动复制」方式下使用
+README.md
 ```
 
 SilverBullet 的 **一个 library 就是一个页面**，所以配置、请求、视图、样式都放在 `Library/Stock.md` 里，用多个 `space-lua` / `space-style` 块分区。安装后这个文件会落在空间的 `Library/Stock.md`。
 
 ## 安装（推荐：GitHub 直链）
 
-先把 `silverbullet` 分支推上去：
-
-```bash
-git push -u origin silverbullet
-```
-
-然后在空间里运行 **Library: Install**，URI 填：
+在空间里运行 **Library: Install**，URI 填：
 
 ```
-github:woork-flow/obsidian-stock@silverbullet/silverbullet/Library/Stock.md
+github:woork-flow/silverbullet-stock/Library/Stock.md
 ```
 
-格式是 `github:owner/repo@branch/path`；省略 `@branch` 时走默认分支。等价写法：
+格式是 `github:owner/repo@branch/path`；省略 `@branch` 时走默认分支 `main`。等价写法：
 
 ```
-https://github.com/woork-flow/obsidian-stock/blob/silverbullet/silverbullet/Library/Stock.md
+https://github.com/woork-flow/silverbullet-stock/blob/main/Library/Stock.md
 ```
 
 安装后：
@@ -47,7 +40,7 @@ https://github.com/woork-flow/obsidian-stock/blob/silverbullet/silverbullet/Libr
 
 ## 安装（手动复制）
 
-不想走 GitHub 的话，把 `silverbullet/` 下的内容复制到空间根目录，再运行 **System: Reload**。这种方式下可以顺便用 `Stock.md` 当入口页；用 Library 安装时不会带这个页面，面板用命令打开或在任意页面写 `${stock.panel()}` 即可。
+不想走 GitHub 的话，把这个仓库里的 `Library/Stock.md`（以及可选的 `Stock.md`）复制到空间根目录，再运行 **System: Reload**。这种方式下可以顺便用 `Stock.md` 当入口页；用 Library 安装时不会带这个页面，面板用命令打开或在任意页面写 `${stock.panel()}` 即可。
 
 ## 配置
 
