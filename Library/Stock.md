@@ -1,8 +1,16 @@
 ---
 name: Library/Stock
 tags: meta/library
-description: A 股自选行情：自选报价、大盘速览、持仓盈亏与请求日志，数据来自自部署的 AKTools。
+description: A 股自选行情：自选报价、大盘速览、持仓盈亏、板块、涨停、龙虎榜、快讯、宏观与全球市场，数据来自自部署的 AKTools。
 author: linux
+requires:
+- Stock/Ui.md
+- Stock/Boards.md
+- Stock/Market.md
+- Stock/News.md
+- Stock/Detail.md
+- Stock/Macro.md
+- Stock/Global.md
 ---
 
 # A 股自选行情
@@ -10,12 +18,14 @@ author: linux
 通过自部署的 [AKTools](https://aktools.akfamily.xyz/) 获取 A 股 / ETF / 指数行情。
 
 - 配置：**Workbench → Configuration → 行情**
-- 添加证券：命令 **Stock: 添加自选**
-- 拉取行情：命令 **Stock: 刷新自选行情**
-- 右栏常驻：命令 **Stock: 打开自选行情**
+- 自选：**Stock: 添加自选** / **Stock: 刷新自选行情** / **Stock: 打开自选行情**
 - 任意页面内嵌：`${stock.panel()}`
+- 其它面板：**Stock: 板块行情**、**Stock: 涨停池**、**Stock: 人气榜**、**Stock: 龙虎榜**、**Stock: 快讯**、**Stock: 财经日历**、**Stock: 宏观速览**、**Stock: 全球市场**
+- 个股详情：自选表格行尾 ⋯ → **详情**（K 线、资金流向、新闻、估值与财务）
 
 行情只在手动刷新时请求，没有定时任务；自选、持仓与上次快照只存在本机。
+
+这个库由多个页面组成：主页面注册命令，`Stock/` 下的页面各负责一组面板，安装时由 `requires` 一并装好。
 
 
 ## 配置项
@@ -231,6 +241,19 @@ end
 function stock.setSymbols(list)
   clientStore.set("stock.symbols", list)
   event.dispatch("stock:refreshed", {})
+end
+
+--- 添加自选；已存在返回 false
+function stock.addSymbol(code)
+  code = tostring(code or "")
+  if code == "" then return false end
+  local list = stock.symbols()
+  for _, c in ipairs(list) do
+    if tostring(c):lower() == code:lower() then return false end
+  end
+  table.insert(list, code)
+  stock.setSymbols(list)
+  return true
 end
 
 --- code → { shares = number, cost = number }
@@ -528,6 +551,939 @@ function stock.refresh()
     editor.flashNotification(string.format("已更新 %d 只自选", #quotes))
   end
 end
+
+-- ---------------------------------------------------------------- 通用工具
+
+--- 跨页面共用：数值 / 文本 / 市场判断 / 日期
+stock.num = num
+
+function stock.text(v)
+  if type(v) == "string" then return v end
+  if type(v) == "number" then return tostring(v) end
+  return ""
+end
+
+--- 6 位代码推测交易所前缀
+function stock.marketOf(code)
+  local c = stock.normalizeCode(code)
+  local first = c:sub(1, 1)
+  if first == "6" or first == "9" or first == "5" then return "sh" end
+  if first == "4" or first == "8" then return "bj" end
+  return "sz"
+end
+
+function stock.dateOffset(days)
+  return os.date("%Y%m%d", os.time() + days * 86400)
+end
+
+function stock.isoOffset(days)
+  return os.date("%Y-%m-%d", os.time() + days * 86400)
+end
+
+function stock.formatHms(raw)
+  local digits = tostring(raw or ""):match("^(%d%d%d%d%d%d)$")
+  if not digits then return tostring(raw or "") end
+  return digits:sub(1, 2) .. ":" .. digits:sub(3, 4)
+end
+
+function stock.trimNum(v)
+  if type(v) ~= "number" then return "-" end
+  local s = string.format("%.4f", v)
+  s = s:gsub("0+$", ""):gsub("%.$", "")
+  return s
+end
+
+function stock.sample(values, count)
+  if #values <= count then return values end
+  local out = {}
+  local step = (#values - 1) / (count - 1)
+  for i = 1, count do
+    out[#out + 1] = values[math.floor((i - 1) * step) + 1]
+  end
+  return out
+end
+
+--- 面板数据缓存：key → { value, at, error }
+stock.data = stock.data or {}
+
+--- 执行 loader 并缓存结果，完成后广播 stock:data 触发视图重绘
+function stock.load(key, loader)
+  local ok, value, err = pcall(loader)
+  local entry = stock.data[key] or {}
+  if ok and value ~= nil then
+    entry.value, entry.at, entry.error = value, os.time(), nil
+  else
+    entry.error = (not ok) and tostring(value) or (err or "未知错误")
+  end
+  stock.data[key] = entry
+  event.dispatch("stock:data", key)
+  return entry.value
+end
+
+function stock.cached(key)
+  local entry = stock.data[key]
+  return entry and entry.value or nil
+end
+
+--- 行情快照里按代码找一只
+function stock.quoteByCode(code)
+  local key = stock.lookupKey(code)
+  for _, q in ipairs(stock.state().quotes) do
+    if q.code == key then return q end
+  end
+  return nil
+end
+
+-- ------------------------------------------------------------------ 板块
+
+--- 行业 / 概念板块行情。kind = "industry" | "concept"
+function stock.fetchBoards(kind)
+  local nameApi = kind == "concept" and "stock_board_concept_name_ths"
+    or "stock_board_industry_name_ths"
+  local flowApi = kind == "concept" and "stock_fund_flow_concept_ths"
+    or "stock_fund_flow_industry_ths"
+
+  local names, err = stock.api(nameApi)
+  if not names then return nil, err end
+  local codeByName = {}
+  for _, r in ipairs(names) do
+    if r["name"] then codeByName[r["name"]] = r["code"] end
+  end
+
+  local flows, ferr = stock.api(flowApi)
+  if not flows then return nil, ferr end
+
+  local updown = {}
+  if kind == "industry" then
+    local summary = stock.api("stock_board_industry_summary_ths")
+    if summary then
+      for _, r in ipairs(summary) do
+        local board = r["板块"]
+        if board then
+          updown[board] = { up = num(r["上涨家数"]) or 0, down = num(r["下跌家数"]) or 0 }
+        end
+      end
+    end
+  end
+
+  local out = {}
+  for _, r in ipairs(flows) do
+    local name = r["行业"]
+    if name and name ~= "" then
+      local ud = updown[name]
+      out[#out + 1] = {
+        code = codeByName[name] or name,
+        name = name,
+        price = num(r["行业指数"]) or 0,
+        changePct = num(r["行业-涨跌幅"]) or 0,
+        upCount = ud and ud.up or 0,
+        downCount = ud and ud.down or 0,
+        leadStock = r["领涨股"] or "",
+        leadStockPct = num(r["领涨股-涨跌幅"]) or 0,
+      }
+    end
+  end
+  return out
+end
+
+--- 板块成分股（东财源，按板块名称查询）
+function stock.fetchBoardCons(kind, name)
+  local api = kind == "concept" and "stock_board_concept_cons_em"
+    or "stock_board_industry_cons_em"
+  local rows, err = stock.api(api, { symbol = name })
+  if not rows then return nil, err end
+  local out = {}
+  for _, r in ipairs(rows) do
+    if r["代码"] and r["名称"] then
+      out[#out + 1] = {
+        code = stock.normalizeCode(r["代码"]),
+        name = r["名称"],
+        price = num(r["最新价"]) or 0,
+        changePct = num(r["涨跌幅"]) or 0,
+        turnover = num(r["换手率"]) or 0,
+      }
+    end
+  end
+  table.sort(out, function(a, b) return a.changePct > b.changePct end)
+  return out
+end
+
+-- ------------------------------------------------------------------ 人气榜
+
+function stock.fetchHotRank()
+  local rows, err = stock.api("stock_hot_rank_em")
+  if not rows then return nil, err end
+  local out = {}
+  for _, r in ipairs(rows) do
+    if r["代码"] and r["股票名称"] then
+      out[#out + 1] = {
+        rank = num(r["当前排名"]) or 0,
+        code = stock.normalizeCode(r["代码"]),
+        name = r["股票名称"],
+        price = num(r["最新价"]) or 0,
+        change = num(r["涨跌额"]) or 0,
+        changePct = num(r["涨跌幅"]) or 0,
+      }
+    end
+  end
+  return out
+end
+
+-- ------------------------------------------------------------------ 涨停池
+
+--- 涨停池；非交易日自动回退，最多回退 maxBack 天
+function stock.fetchLimitUp(maxBack)
+  maxBack = maxBack or 6
+  for i = 0, maxBack do
+    local date = stock.dateOffset(-i)
+    local rows = stock.api("stock_zt_pool_em", { date = date })
+    if rows and #rows > 0 then
+      local out = {}
+      for _, r in ipairs(rows) do
+        if r["代码"] and r["名称"] then
+          out[#out + 1] = {
+            code = stock.normalizeCode(r["代码"]),
+            name = r["名称"],
+            price = num(r["最新价"]) or 0,
+            changePct = num(r["涨跌幅"]) or 0,
+            amount = num(r["成交额"]) or 0,
+            turnover = num(r["换手率"]) or 0,
+            sealAmount = num(r["封板资金"]) or 0,
+            firstSealTime = stock.formatHms(r["首次封板时间"]),
+            breakCount = num(r["炸板次数"]) or 0,
+            limitCount = num(r["连板数"]) or 1,
+            industry = r["所属行业"] or "",
+          }
+        end
+      end
+      table.sort(out, function(a, b)
+        if a.limitCount ~= b.limitCount then return a.limitCount > b.limitCount end
+        return a.sealAmount > b.sealAmount
+      end)
+      return { date = date, rows = out }
+    end
+  end
+  return nil, "最近几个交易日都没有取到涨停池数据"
+end
+
+-- ------------------------------------------------------------------ 龙虎榜
+
+function stock.fetchDragonTiger(days)
+  days = days or 10
+  local rows, err = stock.api("stock_lhb_detail_em", {
+    start_date = stock.dateOffset(-days),
+    end_date = stock.dateOffset(0),
+  })
+  if not rows then return nil, err end
+  local out = {}
+  for _, r in ipairs(rows) do
+    local code = stock.normalizeCode(r["代码"])
+    if code:match("^%d%d%d%d%d%d$") then
+      out[#out + 1] = {
+        code = code,
+        name = r["名称"] or code,
+        date = stock.text(r["上榜日"]),
+        close = num(r["收盘价"]) or 0,
+        changePct = num(r["涨跌幅"]) or 0,
+        netBuy = num(r["龙虎榜净买额"]) or 0,
+        netBuyRatio = num(r["净买额占总成交比"]) or 0,
+        turnover = num(r["换手率"]) or 0,
+        reason = r["解读"] or "",
+        listReason = r["上榜原因"] or "",
+      }
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.date ~= b.date then return a.date > b.date end
+    return a.netBuy > b.netBuy
+  end)
+  return out
+end
+
+-- ------------------------------------------------------------------ 快讯
+
+function stock.fetchTelegraph()
+  local rows, err = stock.api("stock_news_global_cls")
+  if not rows then return nil, err end
+  local out = {}
+  for _, r in ipairs(rows) do
+    local content = stock.text(r["内容"])
+    if content ~= "" then
+      out[#out + 1] = {
+        title = stock.text(r["标题"]),
+        content = content,
+        date = stock.text(r["发布日期"]):sub(1, 10),
+        time = stock.text(r["发布时间"]),
+      }
+    end
+  end
+  return out
+end
+
+--- 新闻联播文字稿，date 为 YYYYMMDD
+function stock.fetchCctv(date)
+  local rows, err = stock.api("alternative_news_cctv", { date = date })
+  if not rows then return nil, err end
+  local out = {}
+  for _, r in ipairs(rows) do
+    if r["title"] and r["title"] ~= "" then
+      out[#out + 1] = {
+        date = stock.text(r["date"]),
+        title = r["title"],
+        content = r["content"] or "",
+      }
+    end
+  end
+  return out
+end
+
+--- 财经日历：过去 back 天到未来 ahead 天，逐日查询并去重
+function stock.fetchCalendar(back, ahead)
+  back, ahead = back or 2, ahead or 7
+  local events, seen, failures = {}, {}, 0
+  for i = -back, ahead do
+    local date = stock.dateOffset(i)
+    local rows = stock.api("macro_calendar_baidu", { date = date })
+    if not rows then
+      failures = failures + 1
+    else
+      for _, r in ipairs(rows) do
+        local event = stock.text(r["事件"])
+        if event ~= "" then
+          local key = tostring(r["日期"]) .. "|" .. tostring(r["时间"]) .. "|" .. event
+          if not seen[key] then
+            seen[key] = true
+            events[#events + 1] = {
+              date = stock.text(r["日期"]),
+              time = stock.text(r["时间"]),
+              region = stock.text(r["地区"]),
+              event = event,
+              actual = num(r["公布"]),
+              forecast = num(r["预期"]),
+              previous = num(r["前值"]),
+              importance = num(r["重要性"]) or 1,
+            }
+          end
+        end
+      end
+    end
+  end
+  if #events == 0 and failures > 0 then
+    return nil, failures .. " 个日期请求失败"
+  end
+  table.sort(events, function(a, b)
+    if a.date ~= b.date then return a.date < b.date end
+    return a.time < b.time
+  end)
+  return events
+end
+
+-- ------------------------------------------------------------------ 个股详情
+
+--- 近 days 个自然日的日 K 线
+function stock.fetchCandles(code, days)
+  days = days or 120
+  local startD, endD = stock.dateOffset(-days), stock.dateOffset(0)
+  local rows, err
+  if stock.isIndexCode(code) then
+    rows, err = stock.api("index_zh_daily_em", {
+      symbol = code:lower(), start_date = startD, end_date = endD,
+    })
+    if not rows then return nil, err end
+    local out = {}
+    for _, r in ipairs(rows) do
+      out[#out + 1] = {
+        date = stock.text(r.date):sub(1, 10),
+        open = num(r.open) or 0, close = num(r.close) or 0,
+        high = num(r.high) or 0, low = num(r.low) or 0,
+        volume = num(r.volume) or 0,
+      }
+    end
+    return out
+  end
+
+  local api = stock.isEtfCode(code) and "fund_etf_hist_em" or "stock_zh_a_hist_em"
+  rows, err = stock.api(api, {
+    symbol = stock.normalizeCode(code),
+    period = "daily",
+    start_date = startD,
+    end_date = endD,
+    adjust = "qfq",
+  })
+  if not rows then return nil, err end
+  local out = {}
+  for _, r in ipairs(rows) do
+    out[#out + 1] = {
+      date = stock.text(r["日期"]):sub(1, 10),
+      open = num(r["开盘"]) or 0, close = num(r["收盘"]) or 0,
+      high = num(r["最高"]) or 0, low = num(r["最低"]) or 0,
+      volume = num(r["成交量"]) or 0,
+    }
+  end
+  return out
+end
+
+--- 个股资金流向（近 100 日，按日期升序）
+function stock.fetchFundFlow(code)
+  local rows, err = stock.api("stock_fund_flow_individual_hist_em", {
+    symbol = stock.normalizeCode(code),
+    market = stock.marketOf(code),
+  })
+  if not rows then return nil, err end
+  local out = {}
+  for _, r in ipairs(rows) do
+    out[#out + 1] = {
+      date = stock.text(r["日期"]):sub(1, 10),
+      changePct = num(r["涨跌幅"]) or 0,
+      mainNet = num(r["主力净流入-净额"]) or 0,
+      superLargeNet = num(r["超大单净流入-净额"]) or 0,
+      largeNet = num(r["大单净流入-净额"]) or 0,
+    }
+  end
+  table.sort(out, function(a, b) return a.date < b.date end)
+  return out
+end
+
+function stock.fetchStockNews(code)
+  local rows, err = stock.api("stock_news_em", { symbol = stock.normalizeCode(code) })
+  if not rows then return nil, err end
+  local out = {}
+  for _, r in ipairs(rows) do
+    local title = stock.text(r["新闻标题"])
+    if title ~= "" then
+      out[#out + 1] = {
+        title = title,
+        summary = stock.text(r["新闻内容"]),
+        source = stock.text(r["文章来源"]),
+        publishedAt = stock.text(r["发布时间"]),
+        url = stock.text(r["新闻链接"]),
+      }
+    end
+  end
+  return out
+end
+
+--- 估值走势，indicator 例如「市盈率(TTM)」「市净率」
+function stock.fetchValuation(code, indicator)
+  local rows, err = stock.api("stock_zh_valuation_baidu", {
+    symbol = stock.normalizeCode(code),
+    indicator = indicator,
+    period = "近一年",
+  })
+  if not rows then return nil, err end
+  local out = {}
+  for _, r in ipairs(rows) do
+    local date = stock.text(r.date)
+    local value = num(r.value)
+    if #date == 10 and value ~= nil then
+      out[#out + 1] = { date = date, value = value }
+    end
+  end
+  table.sort(out, function(a, b) return a.date < b.date end)
+  return out
+end
+
+--- 财务摘要：按报告期展开，只保留有数值的指标
+function stock.fetchFinancial(code)
+  local rows, err = stock.api("stock_financial_abstract", {
+    symbol = stock.normalizeCode(code),
+  })
+  if not rows then return nil, err end
+
+  local periods, seenPeriod = {}, {}
+  for _, r in ipairs(rows) do
+    for key in pairs(r) do
+      if type(key) == "string" and key:match("^%d%d%d%d%d%d%d%d$") and not seenPeriod[key] then
+        seenPeriod[key] = true
+        periods[#periods + 1] = key
+      end
+    end
+  end
+  table.sort(periods)
+
+  local out = {}
+  for _, r in ipairs(rows) do
+    local values = {}
+    for _, period in ipairs(periods) do
+      local value = num(r[period])
+      if value ~= nil then
+        values[#values + 1] = {
+          period = period:sub(1, 4) .. "-" .. period:sub(5, 6) .. "-" .. period:sub(7, 8),
+          value = value,
+        }
+      end
+    end
+    if #values > 0 then
+      out[#out + 1] = {
+        group = stock.text(r["选项"]),
+        name = stock.text(r["指标"]),
+        values = values,
+      }
+    end
+  end
+  return out
+end
+
+-- ------------------------------------------------------------------ 宏观
+
+local function parseStatsb(rows, field)
+  local out = {}
+  for _, r in ipairs(rows or {}) do
+    local y, m = stock.text(r["月份"]):match("(%d%d%d%d)年(%d%d)月")
+    local value = num(r[field])
+    if y and value ~= nil then
+      out[#out + 1] = { date = y .. "-" .. m, value = value }
+    end
+  end
+  table.sort(out, function(a, b) return a.date < b.date end)
+  return out
+end
+
+local function parseQuarters(rows)
+  local out = {}
+  for _, r in ipairs(rows or {}) do
+    local text = stock.text(r["季度"])
+    local y, q = text:match("(%d%d%d%d)年第1%-(%d)季度")
+    if not y then y, q = text:match("(%d%d%d%d)年第(%d)季度") end
+    local value = num(r["国内生产总值-同比增长"])
+    if y and value ~= nil then
+      out[#out + 1] = { date = y .. "-Q" .. q, value = value }
+    end
+  end
+  table.sort(out, function(a, b) return a.date < b.date end)
+  return out
+end
+
+local function parseCompactMonth(rows, field)
+  local out = {}
+  for _, r in ipairs(rows or {}) do
+    local y, m = stock.text(r["月份"]):match("^(%d%d%d%d)(%d%d)$")
+    local value = num(r[field])
+    if y and value ~= nil then
+      out[#out + 1] = { date = y .. "-" .. m, value = value }
+    end
+  end
+  table.sort(out, function(a, b) return a.date < b.date end)
+  return out
+end
+
+local function calcDelta(points)
+  local latest, prev = points[#points], points[#points - 1]
+  if latest and prev then return latest.value - prev.value end
+  return nil
+end
+
+local function sparkCard(key, label, source, unit, points, metaRight)
+  local latest = points[#points]
+  return {
+    key = key,
+    label = label,
+    source = source,
+    value = latest and (stock.trimNum(latest.value) .. unit) or "-",
+    delta = calcDelta(points),
+    deltaUnit = unit,
+    metaLeft = latest and latest.date or "",
+    metaRight = metaRight,
+    spark = { points = points, unit = unit },
+  }
+end
+
+--- 宏观卡片清单；每张卡片独立请求，失败互不影响
+function stock.fetchMacroCards()
+  local cards, errors = {}, {}
+
+  local function add(fn)
+    local ok, card = pcall(fn)
+    if ok and card then
+      cards[#cards + 1] = card
+    elseif not ok then
+      errors[#errors + 1] = tostring(card)
+    end
+  end
+
+  add(function()
+    local rows = stock.api("stock_fund_flow_market_em")
+    if not rows then return nil end
+    local days = {}
+    for _, r in ipairs(rows) do
+      days[#days + 1] = {
+        date = stock.text(r["日期"]):sub(1, 10),
+        mainNet = num(r["主力净流入-净额"]) or 0,
+        shClose = num(r["上证-收盘价"]) or 0,
+        shPct = num(r["上证-涨跌幅"]) or 0,
+      }
+    end
+    table.sort(days, function(a, b) return a.date < b.date end)
+    local last = days[#days]
+    if not last then return nil end
+    local values = {}
+    for i = math.max(1, #days - 59), #days do
+      values[#values + 1] = days[i].mainNet
+    end
+    return {
+      key = "market-flow",
+      label = "大盘主力净流入",
+      source = "东方财富（近 60 日）",
+      value = (last.mainNet >= 0 and "+" or "-") .. stock.fmtAmount(math.abs(last.mainNet)),
+      metaLeft = string.format("上证 %.2f（%+.2f%%）", last.shClose, last.shPct),
+      metaRight = last.date,
+      bars = values,
+      wide = true,
+    }
+  end)
+
+  add(function()
+    local rows = stock.api("bond_china_yield", {
+      start_date = stock.dateOffset(-180), end_date = stock.dateOffset(0),
+    })
+    if not rows then return nil end
+    local points, y1 = {}, nil
+    for _, r in ipairs(rows) do
+      local v10 = num(r["10年"])
+      if v10 ~= nil then
+        points[#points + 1] = { date = stock.text(r["日期"]):sub(1, 10), value = v10 }
+      end
+      if num(r["1年"]) ~= nil then y1 = num(r["1年"]) end
+    end
+    table.sort(points, function(a, b) return a.date < b.date end)
+    if #points == 0 then return nil end
+    local card = sparkCard("bond", "国债收益率 10年", "中债（近半年）", "%", points,
+      y1 and ("1年期 " .. stock.trimNum(y1) .. "%") or nil)
+    return card
+  end)
+
+  add(function()
+    local rows = stock.api("stock_margin_sse", {
+      start_date = stock.dateOffset(-90), end_date = stock.dateOffset(0),
+    })
+    if not rows then return nil end
+    local series = {}
+    for _, r in ipairs(rows) do
+      local raw = stock.text(r["信用交易日期"])
+      local balance = num(r["融资融券余额"])
+      if #raw == 8 and balance and balance > 0 then
+        series[#series + 1] = {
+          date = raw:sub(1, 4) .. "-" .. raw:sub(5, 6) .. "-" .. raw:sub(7, 8),
+          value = balance / 1e8,
+        }
+      end
+    end
+    table.sort(series, function(a, b) return a.date < b.date end)
+    local latest = series[#series]
+    if not latest then return nil end
+    local szse = stock.api("stock_margin_szse", { date = stock.dateOffset(0) })
+    local metaRight = nil
+    if szse and szse[1] then
+      local v = num(szse[1]["融资融券余额"])
+      if v and v > 0 then metaRight = string.format("深市 %d亿", math.floor(v + 0.5)) end
+    end
+    return {
+      key = "margin",
+      label = "两融余额（沪市）",
+      source = "上交所（近 90 天）",
+      value = string.format("%d亿元", math.floor(latest.value + 0.5)),
+      delta = calcDelta(series),
+      deltaUnit = "亿元",
+      metaLeft = latest.date,
+      metaRight = metaRight,
+      spark = { points = series },
+    }
+  end)
+
+  add(function()
+    local rows = stock.api("interest_rate_lpr_em")
+    if not rows then return nil end
+    local points, latest5y = {}, nil
+    for _, r in ipairs(rows) do
+      local date = stock.text(r["日期"]):sub(1, 7)
+      local v = num(r["1年期LPR"])
+      if #date == 7 and v ~= nil then
+        points[#points + 1] = { date = date, value = v }
+      end
+      local v5 = num(r["5年期以上LPR"])
+      if v5 ~= nil and (not latest5y or date > latest5y.date) then
+        latest5y = { date = date, value = v5 }
+      end
+    end
+    table.sort(points, function(a, b) return a.date < b.date end)
+    if #points == 0 then return nil end
+    return sparkCard("lpr", "LPR 1年期", "全国银行间同业拆借中心", "%", points,
+      latest5y and ("5年期 " .. stock.trimNum(latest5y.value) .. "%") or nil)
+  end)
+
+  local statsbSpecs = {
+    { "cpi", "CPI 同比", "macro_china_cpi", "全国-同比增长", "国家统计局", "%" },
+    { "ppi", "PPI 同比", "macro_china_ppi", "当月同比增长", "国家统计局", "%" },
+    { "pmi", "制造业 PMI", "macro_china_pmi", "制造业-指数", "国家统计局", "" },
+    { "retail", "社零 同比", "macro_china_consumer_goods_retail", "同比增长", "国家统计局", "%" },
+    { "industry", "工业增加值 同比", "macro_china_industrial_value_added", "同比增长", "国家统计局", "%" },
+    { "m2", "M2 货币供应 同比", "macro_china_money_supply_em", "货币和准货币(M2)-同比增长", "国家统计局", "%" },
+  }
+  for _, spec in ipairs(statsbSpecs) do
+    local key, label, api, field, source, unit = spec[1], spec[2], spec[3], spec[4], spec[5], spec[6]
+    add(function()
+      local rows = stock.api(api)
+      if not rows then return nil end
+      local points = parseStatsb(rows, field)
+      if #points == 0 then return nil end
+      return sparkCard(key, label, source, unit, points)
+    end)
+  end
+
+  add(function()
+    local rows = stock.api("macro_china_customs_trade")
+    if not rows then return nil end
+    local exports = parseStatsb(rows, "当月出口额-同比增长")
+    if #exports == 0 then return nil end
+    local imports = parseStatsb(rows, "当月进口额-同比增长")
+    local latest = exports[#exports]
+    local sameMonth = nil
+    for _, p in ipairs(imports) do
+      if p.date == latest.date then sameMonth = p end
+    end
+    return sparkCard("trade", "出口 同比", "海关总署（月度）", "%", exports,
+      sameMonth and ("进口 " .. stock.trimNum(sameMonth.value) .. "%") or nil)
+  end)
+
+  add(function()
+    local rows = stock.api("macro_china_gdp")
+    if not rows then return nil end
+    local points = parseQuarters(rows)
+    if #points == 0 then return nil end
+    return sparkCard("gdp", "GDP 同比", "国家统计局（季度）", "%", points)
+  end)
+
+  add(function()
+    local rows = stock.api("macro_china_social_financing")
+    if not rows then return nil end
+    local points = parseCompactMonth(rows, "社会融资规模增量")
+    if #points == 0 then return nil end
+    return sparkCard("social-financing", "社融增量", "金十（更新较慢）", "亿元", points)
+  end)
+
+  return { cards = cards, errors = errors }
+end
+
+-- ------------------------------------------------------------------ 全球市场
+
+local GLOBAL_INDEX_SPECS = {
+  { name = "道琼斯", code = "DJIA", source = "us", symbol = ".DJI" },
+  { name = "标普500", code = "SPX", source = "us", symbol = ".INX" },
+  { name = "纳斯达克", code = "IXIC", source = "us", symbol = ".IXIC" },
+  { name = "英国富时100", code = "UKX", source = "global", symbol = "英国富时100指数" },
+  { name = "德国DAX", code = "DAX", source = "global", symbol = "德国DAX 30种股价指数" },
+  { name = "法国CAC40", code = "CAC", source = "global", symbol = "法CAC40指数" },
+  { name = "欧洲Stoxx50", code = "SX5E", source = "global", symbol = "欧洲Stoxx50指数" },
+  { name = "日经225", code = "NKY", source = "global", symbol = "日经225指数" },
+  { name = "韩国KOSPI", code = "KOSPI", source = "global", symbol = "首尔综合指数" },
+  { name = "台湾加权", code = "TWJQ", source = "global", symbol = "中国台湾加权指数" },
+  { name = "印度SENSEX", code = "SENSEX", source = "global", symbol = "印度孟买SENSEX指数" },
+  { name = "澳洲AS51", code = "AS51", source = "global", symbol = "澳大利亚标准普尔200指数" },
+}
+
+--- 全球指数收盘价（新浪日线，逐个请求）
+function stock.fetchGlobalIndices()
+  local out, failures = {}, 0
+  for _, spec in ipairs(GLOBAL_INDEX_SPECS) do
+    local api = spec.source == "us" and "index_us_daily_sina" or "index_global_hist_sina"
+    local rows = stock.api(api, { symbol = spec.symbol })
+    if rows then
+      local valid = {}
+      for i = #rows, 1, -1 do
+        local close = num(rows[i]["close"])
+        if close and close > 0 then
+          valid[#valid + 1] = { close = close, row = rows[i] }
+        end
+        if #valid == 2 then break end
+      end
+      if #valid >= 1 then
+        local price = valid[1].close
+        local prevClose = valid[2] and valid[2].close or nil
+        out[#out + 1] = {
+          code = spec.code,
+          name = spec.name,
+          price = price,
+          prevClose = prevClose,
+          change = prevClose and (price - prevClose) or 0,
+          changePct = prevClose and ((price - prevClose) / prevClose * 100) or 0,
+          date = stock.text(valid[1].row["date"]):sub(1, 10),
+        }
+      else
+        failures = failures + 1
+      end
+    else
+      failures = failures + 1
+    end
+  end
+  if #out == 0 then return nil, "全球指数日线接口全部失败" end
+  return { quotes = out, failures = failures }
+end
+
+--- 港股指数（新浪，38 条里取主要 5 个）
+function stock.fetchHkIndices()
+  local rows, err = stock.api("index_hk_spot_sina")
+  if not rows then return nil, err end
+  local byCode, all = {}, {}
+  for _, r in ipairs(rows) do
+    local name = stock.text(r["名称"])
+    local price = num(r["最新价"]) or 0
+    if name ~= "" and price > 0 then
+      local item = {
+        code = stock.text(r["代码"]),
+        name = name,
+        price = price,
+        change = num(r["涨跌额"]) or 0,
+        changePct = num(r["涨跌幅"]) or 0,
+        prevClose = num(r["昨收"]),
+      }
+      byCode[item.code] = item
+      all[#all + 1] = item
+    end
+  end
+  local out = {}
+  for _, code in ipairs({ "HSI", "HSCEI", "HSTECH", "HSCCI", "CES300" }) do
+    if byCode[code] then out[#out + 1] = byCode[code] end
+  end
+  if #out == 0 then
+    for i = 1, math.min(#all, 8) do out[#out + 1] = all[i] end
+  end
+  return out
+end
+
+local DOMESTIC_FUTURES = {
+  "沪深300指数期货", "中证500指数期货", "黄金", "白银", "原油", "螺纹钢", "铁矿石",
+  "沪铜", "沪铝", "豆粕", "棕榈", "白糖", "玻璃", "碳酸锂",
+}
+
+local FOREIGN_FUTURES = { "GC", "SI", "CL", "HG", "NG", "XAU", "XAG", "BTC" }
+
+--- 期货：国内主力连续（逐品种）+ 外盘（单请求）
+function stock.fetchFutures()
+  local out = {}
+  for _, variety in ipairs(DOMESTIC_FUTURES) do
+    local rows = stock.api("futures_zh_realtime_sina", { symbol = variety })
+    if rows and #rows > 0 then
+      local pick = nil
+      for _, r in ipairs(rows) do
+        if stock.text(r["symbol"]):match("^%u+0$") then
+          pick = r
+          break
+        end
+      end
+      if not pick then
+        local bestVolume = -1
+        for _, r in ipairs(rows) do
+          local volume = num(r["volume"]) or 0
+          if volume > bestVolume then
+            bestVolume = volume
+            pick = r
+          end
+        end
+      end
+      if pick then
+        local prevSettle = num(pick["presettlement"])
+        local raw = num(pick["trade"])
+        local price = (raw and raw > 0) and raw or (prevSettle or 0)
+        out[#out + 1] = {
+          code = stock.text(pick["symbol"]),
+          name = variety,
+          price = price,
+          prevClose = prevSettle,
+          change = prevSettle and (price - prevSettle) or 0,
+          changePct = (prevSettle and prevSettle > 0) and ((price - prevSettle) / prevSettle * 100) or 0,
+          exchange = stock.text(pick["exchange"]),
+          time = stock.text(pick["ticktime"]),
+          foreign = false,
+        }
+      end
+    end
+  end
+
+  local rows = stock.api("futures_foreign_realtime_sina", {
+    symbol = table.concat(FOREIGN_FUTURES, ","),
+  })
+  if rows then
+    for i, r in ipairs(rows) do
+      local name = stock.text(r["名称"])
+      local price = num(r["最新价"]) or 0
+      if name ~= "" and price > 0 then
+        out[#out + 1] = {
+          code = (#rows == #FOREIGN_FUTURES) and FOREIGN_FUTURES[i] or "",
+          name = name,
+          price = price,
+          prevClose = num(r["昨日结算价"]),
+          change = num(r["涨跌额"]) or 0,
+          changePct = num(r["涨跌幅"]) or 0,
+          exchange = "外盘",
+          time = stock.text(r["行情时间"]),
+          foreign = true,
+        }
+      end
+    end
+  end
+
+  if #out == 0 then return nil, "期货接口全部失败" end
+  return out
+end
+
+local SGE_SYMBOLS = { "Au99.99", "Au(T+D)", "Ag(T+D)" }
+
+local SGE_NAMES = {
+  ["Au99.99"] = "黄金 Au99.99",
+  ["Au(T+D)"] = "黄金 T+D",
+  ["Ag(T+D)"] = "白银 T+D",
+}
+
+--- 上金所现货：分时序列 + 日线昨收
+function stock.fetchMetals()
+  local out = {}
+  for _, symbol in ipairs(SGE_SYMBOLS) do
+    local realtime = stock.api("spot_realtime_sge", { symbol = symbol })
+    if realtime and #realtime > 0 then
+      local latest = realtime[#realtime]
+      local price = num(latest["现价"])
+      if price then
+        local series = {}
+        for _, r in ipairs(realtime) do
+          local v = num(r["现价"])
+          if v then series[#series + 1] = v end
+        end
+        local prevClose = nil
+        local hist = stock.api("spot_hist_sge", { symbol = symbol })
+        if hist then
+          local bars = {}
+          for _, r in ipairs(hist) do
+            local close = num(r["close"])
+            if close and close > 0 then
+              bars[#bars + 1] = { date = stock.text(r["date"]):sub(1, 10), close = close }
+            end
+          end
+          table.sort(bars, function(a, b) return a.date < b.date end)
+          local lastBar = bars[#bars]
+          if lastBar then
+            if lastBar.date == stock.isoOffset(0) and #bars >= 2 then
+              prevClose = bars[#bars - 1].close
+            else
+              prevClose = lastBar.close
+            end
+          end
+        end
+        out[#out + 1] = {
+          symbol = symbol,
+          name = SGE_NAMES[symbol] or symbol,
+          price = price,
+          prevClose = prevClose,
+          changePct = prevClose and ((price - prevClose) / prevClose * 100) or nil,
+          intraday = stock.sample(series, 48),
+          time = stock.text(latest["更新时间"]),
+        }
+      end
+    end
+  end
+  if #out == 0 then return nil, "上金所接口全部失败" end
+  return out
+end
+
 ```
 
 
@@ -551,6 +1507,9 @@ local function trendClass(pct)
   if pct > 0 then return redUp() and "stock-up" or "stock-down" end
   return redUp() and "stock-down" or "stock-up"
 end
+
+--- 供其它面板复用：按「红涨绿跌」设置给出颜色类名
+stock.trendClass = trendClass
 
 local function muted(text)
   return dom.span { class = "stock-muted", text }
@@ -827,6 +1786,13 @@ local function tableWidget(list)
       },
     },
     actions = {
+      { label = "详情", icon = "search", run = function(o)
+        if stock.openDetail then
+          stock.openDetail(o.code, o.name)
+        else
+          editor.flashNotification("详情面板未加载", "warning")
+        end
+      end },
       { label = "录入持仓", icon = "wallet", run = editPosition },
       { label = "删除自选", icon = "trash", destructive = true, run = removeSymbol },
     },
@@ -859,6 +1825,7 @@ function stock.panel()
       if #list > 0 then tablePart = tableWidget(list) end
       return widget.html(dom.div {
         class = "stock-panel",
+        stock.ui and stock.ui.switcher() or nil,
         failureBlock(st),
         overviewBlock(st),
         header(st, list),
@@ -1037,4 +2004,246 @@ html[data-sb-scheme="dark"] .stock-down { color: #4ec97a; }
 
 .stock-log-ok { opacity: 0.7; }
 .stock-log-fail { color: #d64545; }
+/* ---- 面板骨架 ---- */
+.stock-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.stock-tabs {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.stock-tab {
+  padding: 0.1rem 0.6rem;
+  border: 1px solid var(--ui-border-color, #d0d0d0);
+  border-radius: 999px;
+  font-size: 0.85em;
+  cursor: pointer;
+  user-select: none;
+}
+
+.stock-tab-active {
+  background: var(--ui-accent-color, #2b6cb0);
+  border-color: var(--ui-accent-color, #2b6cb0);
+  color: #fff;
+}
+
+.stock-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--ui-border-color, #e5e5e5);
+}
+
+.stock-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.stock-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.stock-section-title {
+  font-weight: 600;
+}
+
+.stock-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 0.3rem;
+}
+
+.stock-empty {
+  padding: 0.6rem 0;
+  opacity: 0.6;
+  font-size: 0.9em;
+}
+
+.stock-link {
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+
+/* ---- 表格里的强调 ---- */
+.stock-hot {
+  color: #d64545;
+  font-weight: 600;
+}
+
+.stock-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 新闻 ---- */
+.stock-news {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.stock-news-item {
+  border-bottom: 1px solid var(--ui-border-color, #eee);
+  padding-bottom: 0.35rem;
+}
+
+.stock-news-item > summary {
+  cursor: pointer;
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.stock-news-time {
+  flex: 0 0 5.5em;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+  font-size: 0.8em;
+}
+
+.stock-news-head {
+  font-weight: 500;
+}
+
+.stock-news-body {
+  margin-top: 0.35rem;
+  font-size: 0.92em;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.stock-star { opacity: 0.45; }
+.stock-star-hot { color: #d69a2d; }
+
+/* ---- 财务表 ---- */
+.stock-fintable-wrap {
+  overflow-x: auto;
+}
+
+.stock-fintable {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-fintable th,
+.stock-fintable td {
+  border-bottom: 1px solid var(--ui-border-color, #eee);
+  padding: 0.25rem 0.5rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.stock-fintable th:first-child,
+.stock-fintable td:first-child {
+  text-align: left;
+}
+
+/* ---- 卡片与图表 ---- */
+.stock-card-grid-wide {
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+}
+
+.stock-card-wide {
+  grid-column: 1 / -1;
+}
+
+.stock-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  font-size: 0.8em;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-card-source {
+  font-size: 0.72em;
+  opacity: 0.5;
+}
+
+.stock-spark,
+.stock-candles {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.stock-spark-line {
+  fill: none;
+  stroke: var(--ui-accent-color, #2b6cb0);
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+
+.stock-bar-up { fill: #d64545; }
+.stock-bar-down { fill: #2f9e5f; }
+
+html[data-sb-scheme="dark"] .stock-bar-up { fill: #f27272; }
+html[data-sb-scheme="dark"] .stock-bar-down { fill: #4ec97a; }
+
+.stock-candle-up {
+  fill: #fbe3e3;
+  stroke: #d64545;
+  stroke-width: 0.8;
+}
+
+.stock-candle-down {
+  fill: #dff3e6;
+  stroke: #2f9e5f;
+  stroke-width: 0.8;
+}
+
+html[data-sb-scheme="dark"] .stock-candle-up { fill: #4a2020; stroke: #f27272; }
+html[data-sb-scheme="dark"] .stock-candle-down { fill: #173a26; stroke: #4ec97a; }
+
+.stock-axis {
+  font-size: 9px;
+  opacity: 0.55;
+  fill: currentColor;
+}
+
+/* ---- 详情 ---- */
+.stock-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.stock-detail-price {
+  font-size: 1.4em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.85em;
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-valuation-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: 0.5rem;
+}
+
+.stock-valuation {
+  border: 1px solid var(--ui-border-color, #e0e0e0);
+  border-radius: 6px;
+  padding: 0.4rem 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
 ```

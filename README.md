@@ -1,20 +1,26 @@
 # A 股自选行情 · SilverBullet 版
 
-SilverBullet 的 A 股自选行情面板，数据来自你自部署的 [AKTools](https://aktools.akfamily.xyz/)。
+SilverBullet 的 A 股行情面板，数据来自你自部署的 [AKTools](https://aktools.akfamily.xyz/)。
 
 独立仓库，与 Obsidian 插件（[obsidian-stock](https://github.com/woork-flow/obsidian-stock)）互不共享代码。
 
 ## 文件
 
 ```
-Library/Stock.md    库本体：配置 + 数据层 + 视图 + 样式（单页）
-Stock.md            可选入口页，只在「手动复制」方式下使用
-README.md
+Library/Stock.md            主库：配置 + 数据层 + 自选面板 + 样式
+Library/Stock/Ui.md         共享 UI（卡片、迷你图、K 线 SVG）
+Library/Stock/Boards.md     板块行情 + 成分股
+Library/Stock/Market.md     涨停池 / 人气榜 / 龙虎榜
+Library/Stock/News.md       财联社快讯 / 新闻联播 / 财经日历
+Library/Stock/Detail.md     个股详情（K 线、资金流、新闻、估值、财务）
+Library/Stock/Macro.md      宏观速览
+Library/Stock/Global.md     全球市场
+Stock.md                    可选入口页（只在手动复制时存在）
 ```
 
-SilverBullet 的 **一个 library 就是一个页面**，所以配置、请求、视图、样式都放在 `Library/Stock.md` 里，用多个 `space-lua` / `space-style` 块分区。安装后这个文件会落在空间的 `Library/Stock.md`。
+SilverBullet 的 library 以页面为单位：主页面用 frontmatter 的 `requires` 引用其余 7 个页面，安装主库时会一并装好。
 
-## 安装（推荐：GitHub 直链）
+## 安装
 
 在空间里运行 **Library: Install**，URI 填：
 
@@ -22,7 +28,7 @@ SilverBullet 的 **一个 library 就是一个页面**，所以配置、请求�
 github:woork-flow/silverbullet-stock/Library/Stock.md
 ```
 
-格式是 `github:owner/repo@branch/path`；省略 `@branch` 时走默认分支 `main`。等价写法：
+格式是 `github:owner/repo@branch/path`，省略 `@branch` 时走默认分支 `main`。等价写法：
 
 ```
 https://github.com/woork-flow/silverbullet-stock/blob/main/Library/Stock.md
@@ -30,17 +36,12 @@ https://github.com/woork-flow/silverbullet-stock/blob/main/Library/Stock.md
 
 安装后：
 
-- 页面落到 `Library/Stock.md`，脚本和样式全局生效
-- 命令 **Stock: 打开自选行情** 把面板挂到右栏
-- 命令 **Stock: 添加自选** / **Stock: 刷新自选行情**
-- 更新：**Library: Update**（注意会覆盖你对 `Library/Stock.md` 的本地修改）
-- 卸载：**Library: Remove**
+- 8 个页面落到 `Library/Stock*`，脚本和样式全局生效
+- 命令 **Stock: 打开自选行情** 把面板挂到右栏，`stock.ui.switcher()` 里也有其它面板的入口
+- 更新：**Library: Update**（会覆盖本地修改）。`requires` 里的页面需要各自 Update 一次
+- 卸载：**Library: Remove**（按提示先卸主库，再卸子页面）
 
-仓库如果是私有的，需要先让 SilverBullet 拿到 GitHub 令牌（`config.set("github.token", "...")`），否则 `github:` 拉不到文件。
-
-## 安装（手动复制）
-
-不想走 GitHub 的话，把这个仓库里的 `Library/Stock.md`（以及可选的 `Stock.md`）复制到空间根目录，再运行 **System: Reload**。这种方式下可以顺便用 `Stock.md` 当入口页；用 Library 安装时不会带这个页面，面板用命令打开或在任意页面写 `${stock.panel()}` 即可。
+仓库如果是私有的，需要先让 SilverBullet 拿到 GitHub 令牌（`config.set("github.token", "...")`）。
 
 ## 配置
 
@@ -59,48 +60,43 @@ https://github.com/woork-flow/silverbullet-stock/blob/main/Library/Stock.md
 
 访问令牌存在 `Library/Config`（明文，随空间同步）。介意的话可以留空，改在 AKTools 侧放行内网。
 
-## 命令
+## 功能
 
-| 命令 | 作用 |
-|---|---|
-| **Stock: 刷新自选行情** | 拉取股票 / ETF / 指数三类行情（按需只拉用到的源） |
-| **Stock: 添加自选** | 输入 6 位股票/ETF 代码，或 `sh000001` 形式的指数 |
-| **Stock: 打开自选行情** | 打开右栏视图（`view.define` 自动注册） |
-| **Stock: 隐藏/显示持仓信息** | 切换 `****` 脱敏 |
+| 面板 | 命令 | 数据源 |
+|---|---|---|
+| 自选 + 大盘 | **Stock: 打开自选行情** | 新浪（股票 / ETF / 指数） |
+| 板块 | **Stock: 板块行情** | 同花顺（行情）+ 东财（成分股） |
+| 涨停池 | **Stock: 涨停池** | 东财涨停池（自动回退最近交易日） |
+| 人气榜 | **Stock: 人气榜** | 东财 |
+| 龙虎榜 | **Stock: 龙虎榜** | 东财（近 10 天） |
+| 快讯 | **Stock: 快讯** | 财联社电报 + 新闻联播 |
+| 财经日历 | **Stock: 财经日历** | 百度股市通（过去 2 天 ~ 未来 7 天） |
+| 宏观 | **Stock: 宏观速览** | 东财 / 中债 / 上交所 / 统计局 / 海关 / 金十 |
+| 全球 | **Stock: 全球市场** | 新浪（全球指数、港股、期货）+ 上金所 |
+| 个股详情 | 表格行尾 ⋯ → **详情** | 东财 K 线 / 资金流 / 新闻 + 百度估值 + 新浪财务 |
 
-表格行尾的 ⋯ 菜单提供 **录入持仓** 与 **删除自选**。
+各面板都是独立视图（`view.define`），可以停靠到弹窗、右栏或底部。每个分区有自己的刷新按钮，单个接口失败只影响该分区。
+
+行情只在手动刷新时请求，没有定时任务。
 
 ## 与 Obsidian 版的差异
 
-已实现：
-
-- 大盘速览（8 个主要指数 + 两市成交额 + 涨跌家数）
-- 自选行情（股票 / ETF / 指数），手动刷新
-- 持仓录入、浮动盈亏、总市值与总盈亏
-- 隐藏持仓信息（脱敏）
-- 请求日志（面板底部折叠区）
-- 部分数据源失败时其余照常显示，失败原因显示在面板顶部
-- 只缓存自选与大盘用得到的行，不把全市场 5000+ 条留在内存
-
-尚未实现（Obsidian 版有）：
-
-- 详情弹窗：K 线、资金流向、个股新闻、基本面
-- 板块行情、涨停情绪、人气榜、龙虎榜
-- 财联社快讯、新闻联播、财经日历
-- 宏观速览、全球市场（港股 / 期货 / 黄金）
-
-这些都可以按同样的模式加：在数据层加请求与归一化函数，再加一个 `view.define`（`dock = "modal"` 即可当弹窗）或面板分区。K 线建议用 `widget.sandbox` + `loadJsByUrl` 引 lightweight-charts。
+- 详情、板块、涨停、人气、龙虎榜、快讯、日历、宏观、全球都已覆盖
+- Obsidian 版的「页签」在这里拆成独立视图 + 一个切换条
+- 龙虎榜不做按日期折叠分组，改成可按「上榜日」排序筛选的扁平表
+- 板块成分股用弹窗展示，行尾 ⋯ 可一键加自选
+- 图表全部是内联 SVG（迷你走势、正负柱、K 线），不加载第三方脚本
 
 ## 已知限制
 
-- **没有定时刷新**：SilverBullet 没有常驻定时器，页面关掉就不再运行。行情按需手动拉取。
-- **请求走 SilverBullet 服务端**：`net.proxyFetch` 由服务端转发，所以 SB 服务器必须能访问 AKTools；好处是不用处理 CORS。
-- **刷新是串行的**：三类数据源依次请求。单个源失败不影响其它源。
-- **首次渲染依赖缓存**：刷新后快照存本机，重新打开页面直接显示上次结果，不会自动请求。
-- **视图 API 仍是实验性**：`view.define` 在当前文档标为 `maturity/experimental`，升级 SilverBullet 后如有字段变化，改 `Library/Stock.md` 即可。
+- **没有定时刷新**：页面关掉就不再运行。
+- **请求走 SilverBullet 服务端**：`net.proxyFetch` 由服务端转发，SB 服务器必须能访问 AKTools；好处是无需处理 CORS。
+- **刷新是串行的**：Space Lua 没有并行请求，全球市场（12 个指数 + 15 个期货 + 6 个黄金请求）和大盘宏观（13 个接口）第一次刷新会明显慢一些，通常几秒到十几秒。
+- **主页面 + 7 个子页面**：手动复制时要保持 `Library/Stock/` 目录结构，否则 `requires` 和面板都可能加载不到。
+- **视图 API 仍是实验性**：`view.define` 在当前文档标为 `maturity/experimental`，升级 SilverBullet 后如有字段变化，改相应页面即可。
 
 ## 调试
 
-- **Workbench → Console** 里可以直接执行 `stock.marketSession()`、`stock.api("index_zh_spot_sina")` 之类的表达式
-- 面板底部的 **请求日志** 记录最近 50 次调用（接口名、耗时、条数、错误）
+- **Workbench → Console** 里可以直接执行 `stock.marketSession()`、`stock.api("index_zh_spot_sina")`、`stock.cached("macro")`
+- 自选面板底部的 **请求日志** 记录最近 50 次调用（接口名、耗时、条数、错误）
 - 服务地址未配置时不会发请求，面板会提示先配置
