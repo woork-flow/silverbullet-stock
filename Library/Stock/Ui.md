@@ -237,16 +237,186 @@ function stock.ui.empty(text)
   return dom.div { class = "stock-empty", text or "还没有数据，点刷新获取" }
 end
 
---- 表格封装：统一 limit / 空态 / stateKey 前缀
+-- ---- 表格 ----
+-- 不依赖 widgets.table（较老/较新的 SilverBullet 版本里可能没有），
+-- 自己用 dom 渲染，支持点表头排序、筛选和行操作。
+
+stock.tableState = stock.tableState or {}
+
+local function tableState(key)
+  local name = key or "default"
+  local state = stock.tableState[name]
+  if not state then
+    state = { dir = 1, query = "" }
+    stock.tableState[name] = state
+  end
+  return state
+end
+
+local function cellValue(col, row)
+  if col.value then return col.value(row) end
+  if col.attribute then return row[col.attribute] end
+  return nil
+end
+
+local function cellNode(col, row)
+  local rendered = col.render and col.render(row) or nil
+  if rendered == nil then
+    local value = cellValue(col, row)
+    if value == nil or value == "" then return stock.ui.muted("-") end
+    return dom.text(tostring(value))
+  end
+  if type(rendered) == "string" then return dom.text(rendered) end
+  return rendered
+end
+
+--- 行操作：一个 ⋯ 按钮，点开后用 filterBox 选动作
+function stock.ui.rowActions(actions, row)
+  local applicable = {}
+  for _, action in ipairs(actions) do
+    if not action.when or action.when(row) then
+      applicable[#applicable + 1] = action
+    end
+  end
+  if #applicable == 0 then return dom.text("") end
+  return dom.button {
+    class = "stock-row-more",
+    "⋯",
+    onclick = function()
+      local options = {}
+      for _, action in ipairs(applicable) do
+        options[#options + 1] = { name = action.label }
+      end
+      local picked = editor.filterBox("操作", options)
+      if not picked then return end
+      local label = picked.name
+      for _, action in ipairs(applicable) do
+        if action.label == label then
+          action.run(row)
+          return
+        end
+      end
+    end,
+  }
+end
+
+--- 表格封装：columns 里可用 attribute / value / render / sortable
 function stock.ui.table(rows, columns, opts)
   opts = opts or {}
-  return widgets.table(rows or {}, {
-    columns = columns,
-    limit = opts.limit or 200,
-    actions = opts.actions,
-    empty = opts.empty or "暂无数据",
-    stateKey = opts.stateKey,
-  })
+  rows = rows or {}
+  local state = tableState(opts.stateKey)
+
+  local visible = {}
+  local query = state.query and tostring(state.query):lower() or ""
+  for _, row in ipairs(rows) do
+    local keep = query == ""
+    if not keep then
+      for _, col in ipairs(columns) do
+        local value = cellValue(col, row)
+        if value ~= nil and tostring(value):lower():find(query, 1, true) then
+          keep = true
+          break
+        end
+      end
+    end
+    if keep then visible[#visible + 1] = row end
+  end
+
+  local sortColumn = state.sortCol and columns[state.sortCol] or nil
+  if sortColumn then
+    table.sort(visible, function(a, b)
+      local va, vb = cellValue(sortColumn, a), cellValue(sortColumn, b)
+      if va == nil and vb == nil then return false end
+      if va == nil then return false end
+      if vb == nil then return true end
+      if type(va) == "number" and type(vb) == "number" then
+        if state.dir > 0 then return va < vb end
+        return va > vb
+      end
+      local sa, sb = tostring(va), tostring(vb)
+      if state.dir > 0 then return sa < sb end
+      return sa > sb
+    end)
+  end
+
+  local header = dom.tr {}
+  for index, col in ipairs(columns) do
+    local arrow = ""
+    if state.sortCol == index then
+      arrow = state.dir > 0 and " ▲" or " ▼"
+    end
+    local spec = {
+      class = col.sortable and "stock-th stock-th-sortable" or "stock-th",
+      (col.label or "") .. arrow,
+    }
+    if col.sortable then
+      spec.onclick = function()
+        if state.sortCol == index then
+          if state.dir > 0 then
+            state.dir = -1
+          else
+            state.sortCol = nil
+            state.dir = 1
+          end
+        else
+          state.sortCol = index
+          state.dir = 1
+        end
+        event.dispatch("stock:data", "table")
+      end
+    end
+    header.appendChild(dom.th(spec))
+  end
+  if opts.actions then
+    header.appendChild(dom.th { class = "stock-th" })
+  end
+
+  local body = {}
+  for _, row in ipairs(visible) do
+    local cells = {}
+    for _, col in ipairs(columns) do
+      cells[#cells + 1] = dom.td { class = "stock-td", cellNode(col, row) }
+    end
+    if opts.actions then
+      cells[#cells + 1] = dom.td {
+        class = "stock-td stock-td-actions",
+        stock.ui.rowActions(opts.actions, row),
+      }
+    end
+    body[#body + 1] = dom.tr { cells }
+  end
+
+  local filterInput = nil
+  if #rows >= 12 and opts.filter ~= false then
+    filterInput = dom.input {
+      class = "stock-table-filter",
+      type = "search",
+      placeholder = "筛选（回车或失焦生效）",
+      value = state.query or "",
+      onchange = function(e)
+        state.query = e.target.value or ""
+        event.dispatch("stock:data", "table")
+      end,
+    }
+  end
+
+  if #visible == 0 then
+    return dom.div {
+      class = "stock-table-wrap",
+      filterInput,
+      stock.ui.empty(opts.empty),
+    }
+  end
+
+  return dom.div {
+    class = "stock-table-wrap",
+    filterInput,
+    dom.table {
+      class = "stock-table",
+      dom.thead { header },
+      dom.tbody { body },
+    },
+  }
 end
 
 --- 刷新按钮 + 最近更新时间

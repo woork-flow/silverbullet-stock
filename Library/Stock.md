@@ -1700,11 +1700,7 @@ end
 
 local function tableWidget(list)
   local hide = masked()
-  return widgets.table(list, {
-    stateKey = "stock-watchlist",
-    limit = false,
-    empty = "还没有自选。运行 **Stock: 添加自选** 添加证券。",
-    columns = {
+  local columns = {
       {
         label = "名称",
         attribute = "name",
@@ -1784,17 +1780,20 @@ local function tableWidget(list)
           }
         end,
       },
-    },
+  }
+  return stock.ui.table(list, columns, {
+    stateKey = "stock-watchlist",
+    empty = "还没有自选。运行 **Stock: 添加自选** 添加证券。",
     actions = {
-      { label = "详情", icon = "search", run = function(o)
+      { label = "详情", run = function(o)
         if stock.openDetail then
           stock.openDetail(o.code, o.name)
         else
           editor.flashNotification("详情面板未加载", "warning")
         end
       end },
-      { label = "录入持仓", icon = "wallet", run = editPosition },
-      { label = "删除自选", icon = "trash", destructive = true, run = removeSymbol },
+      { label = "录入持仓", run = editPosition },
+      { label = "删除自选", run = removeSymbol },
     },
   })
 end
@@ -1817,7 +1816,7 @@ end
 function stock.panel()
   return widget.new {
     display = "block",
-    refreshOn = { "stock:refreshed" },
+    refreshOn = { "stock:refreshed", "stock:data" },
     content = function()
       local st = stock.state()
       local list = buildRows(st)
@@ -2251,5 +2250,52 @@ html[data-sb-scheme="dark"] .stock-candle-down { fill: #173a26; stroke: #4ec97a;
   border-radius: 6px;
   padding: 0.4rem 0.5rem;
   font-variant-numeric: tabular-nums;
+}
+/* ---- 表格（自绘，不依赖 widgets.table） ---- */
+.stock-table-wrap {
+  overflow-x: auto;
+}
+
+.stock-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.85em;
+}
+
+.stock-table th,
+.stock-table td {
+  border-bottom: 1px solid var(--ui-border-color, #eee);
+  padding: 0.22rem 0.4rem;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.stock-table th {
+  font-weight: 600;
+}
+
+.stock-th-sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.stock-td {
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-td-actions {
+  width: 2.2rem;
+  text-align: right;
+}
+
+.stock-row-more {
+  padding: 0 0.3rem;
+  line-height: 1.2;
+}
+
+.stock-table-filter {
+  width: 100%;
+  margin-bottom: 0.3rem;
+  font-size: 0.8em;
 }
 ```
