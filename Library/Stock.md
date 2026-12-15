@@ -347,8 +347,8 @@ function stock.symbols()
   local text = readPageText(DATA_PAGE)
   local list = parseCodes(text)
   if #list > 0 then return list end
-  if type(text) ~= "string" or text == "" then
-    -- 页面还不存在时，先沿用本机 clientStore 里的旧数据
+  -- 页面里还没有 stock-codes 块时，先沿用本机 clientStore 里的旧数据
+  if blockBody(text, "stock-codes") == nil then
     local legacy = clientStore.get("stock.symbols")
     if type(legacy) == "table" then return legacy end
   end
@@ -439,7 +439,8 @@ function stock.positions()
   local text = readPageText(DATA_PAGE)
   local map = parsePositions(text)
   if countKeys(map) > 0 then return map end
-  if type(text) ~= "string" or text == "" then
+  -- 页面里还没有 stock-positions 块时，先沿用本机 clientStore 里的旧数据
+  if blockBody(text, "stock-positions") == nil then
     local legacy = clientStore.get("stock.positions")
     if type(legacy) == "table" then return legacy end
   end
