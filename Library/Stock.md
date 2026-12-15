@@ -283,7 +283,7 @@ local function codeLines(body)
   local list = {}
   for line in (body or ""):gmatch("[^\n]+") do
     local code = line:gsub("^%s+", ""):gsub("%s+$", "")
-    if code ~= "" and code:sub(1, 2) ~= "--" then
+    if code ~= "" and code:sub(1, 1) ~= "#" and code:sub(1, 2) ~= "--" then
       list[#list + 1] = code
     end
   end
