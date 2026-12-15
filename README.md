@@ -53,11 +53,33 @@ https://github.com/woork-flow/silverbullet-stock/blob/main/Library/Stock.md
 | 红涨绿跌 | 关掉即为绿涨红跌 |
 | 隐藏持仓信息 | 持仓、成本、市值、盈亏显示为 `****` |
 
-自选列表、持仓、上次行情快照存在 **本机** 的 `clientStore`（不随空间同步，也不参与网络请求）：
+## 数据放在哪
 
-- `stock.symbols`、`stock.positions`、`stock.snapshot`
+| 数据 | 位置 | 随空间同步 | 外部工具 / agent 可改 |
+|---|---|---|---|
+| 自选列表 | 页面 `Stock/Watchlist` 里的代码块 | 是 | **是**（改文件即可） |
+| 持仓（数量、成本） | 本机 `clientStore` | 否 | 否 |
+| 上次行情快照 | 内存 + 本机 `clientStore` | 否 | 否 |
+| 服务地址 / 令牌 / 开关 | `Library/Config` | 是 | 是（注意令牌是明文） |
 
-访问令牌存在 `Library/Config`（明文，随空间同步）。介意的话可以留空，改在 AKTools 侧放行内网。
+自选列表页面的格式（插件只改 `stock-codes` 这个块，其余内容保留）：
+
+~~~markdown
+# 自选列表
+
+```stock-codes
+600000
+510300
+sh000001
+```
+~~~
+
+- 每行一个代码；`#` 开头的行会被忽略
+- 用 UI 的 **Stock: 添加自选** 增删时，插件会自动改写这个块
+- 外部工具改了文件后，面板收到空间索引变化会自动重绘，新代码显示为「待刷新」，再点刷新即可
+- 旧版本存在 `clientStore` 里的自选会自动沿用，改一次（加/删）之后就会落到页面上
+
+持仓仍然只存在本机 `clientStore`，不写入空间。
 
 ## 功能
 

@@ -231,14 +231,64 @@ end
 
 -- ---------------------------------------------------------------- 本地持久化
 
+--- 自选列表放在空间里的页面上，方便手改，也方便外部工具/agent 直接改文件
+local WATCHLIST_PAGE = "Stock/Watchlist"
+local WATCHLIST_FENCE = "```stock-codes"
+
+local function parseWatchlist(text)
+  local list = {}
+  if type(text) ~= "string" then return list end
+  local body = text:match("```stock%-codes[^\n]*\n(.-)```")
+  if not body then return list end
+  for line in body:gmatch("[^\n]+") do
+    local code = line:gsub("^%s+", ""):gsub("%s+$", "")
+    if code ~= "" and code:sub(1, 2) ~= "--" then
+      list[#list + 1] = code
+    end
+  end
+  return list
+end
+
+local function renderWatchlistBlock(list)
+  local lines = { WATCHLIST_FENCE }
+  for _, code in ipairs(list) do lines[#lines + 1] = code end
+  lines[#lines + 1] = "```"
+  return table.concat(lines, "\n")
+end
+
+local function writeWatchlist(list)
+  local text = space.readPage(WATCHLIST_PAGE)
+  if type(text) ~= "string" then text = "" end
+  local block = renderWatchlistBlock(list)
+  local startAt = text:find("```stock%-codes")
+  if startAt then
+    local endAt = text:find("```", startAt + #WATCHLIST_FENCE)
+    if endAt then
+      text = text:sub(1, startAt - 1) .. block .. text:sub(endAt + 3)
+    else
+      text = text .. "\n" .. block .. "\n"
+    end
+  else
+    if text ~= "" and text:sub(-1) ~= "\n" then text = text .. "\n" end
+    text = text .. "\n# 自选列表\n\n每行一个代码，插件只改下面这个块。\n\n" .. block .. "\n"
+  end
+  space.writePage(WATCHLIST_PAGE, text)
+end
+
 function stock.symbols()
-  local v = clientStore.get("stock.symbols")
-  if type(v) ~= "table" then return {} end
-  return v
+  local text = space.readPage(WATCHLIST_PAGE)
+  local list = parseWatchlist(text)
+  if #list > 0 then return list end
+  if type(text) ~= "string" or text == "" then
+    -- 兼容旧版本：从本机 clientStore 迁移一次
+    local legacy = clientStore.get("stock.symbols")
+    if type(legacy) == "table" then return legacy end
+  end
+  return list
 end
 
 function stock.setSymbols(list)
-  clientStore.set("stock.symbols", list)
+  pcall(function() writeWatchlist(list) end)
   event.dispatch("stock:refreshed", {})
 end
 
@@ -2265,7 +2315,7 @@ end
 function stock.panel()
   return widget.new {
     display = "block",
-    refreshOn = { "stock:refreshed", "stock:data" },
+    refreshOn = { "stock:refreshed", "stock:data", "index" },
     content = function()
       local st = stock.state()
       local list = buildRows(st)
